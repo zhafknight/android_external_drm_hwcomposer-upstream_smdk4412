@@ -93,7 +93,7 @@ uint32_t LegacyBufferInfoGetter::ConvertHalFormatToDrm(uint32_t hal_format) {
     case HAL_PIXEL_FORMAT_RGBX_8888:
       return DRM_FORMAT_XBGR8888;
     case HAL_PIXEL_FORMAT_RGB_565:
-      return DRM_FORMAT_BGR565;
+      return DRM_FORMAT_RGB565;
     case HAL_PIXEL_FORMAT_YV12:
       return DRM_FORMAT_YVU420;
     case HAL_PIXEL_FORMAT_RGBA_1010102:
@@ -110,6 +110,7 @@ bool BufferInfoGetter::IsDrmFormatRgb(uint32_t drm_format) {
     case DRM_FORMAT_XBGR8888:
     case DRM_FORMAT_ABGR8888:
     case DRM_FORMAT_BGR888:
+    case DRM_FORMAT_RGB565:
     case DRM_FORMAT_BGR565:
     case DRM_FORMAT_ABGR2101010:
       return true;
