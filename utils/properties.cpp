@@ -16,6 +16,8 @@
 
 #include "properties.h"
 
+#include <algorithm>
+#include <fstream>
 #include <optional>
 #include <string>
 
@@ -174,6 +176,25 @@ auto Properties::MinLayerWidth() -> int32_t {
   static const auto kMinLayerWidth =
       property_get_int32("ro.vendor.hwc.drm.min_layer_width", 0);
   return kMinLayerWidth;
+}
+
+// 0 means no limit. With a video_status path set, the limit only holds while
+// that device is runtime-active.
+auto Properties::MaxLineLayers(bool video_active) -> uint32_t {
+  static const auto kVideoStatus = [] {
+    char buf[PROPERTY_VALUE_MAX] = {};
+    property_get("ro.vendor.hwc.drm.video_status", buf, "");
+    return std::string(buf);
+  }();
+  if (!video_active && !kVideoStatus.empty()) {
+    std::string status;
+    std::ifstream(kVideoStatus) >> status;
+    if (status != "active") {
+      return 0;
+    }
+  }
+  return static_cast<uint32_t>(
+      std::max(property_get_int32("vendor.hwc.drm.max_line_layers", 0), 0));
 }
 
 auto Properties::EnableVirtualDisplay() -> bool {

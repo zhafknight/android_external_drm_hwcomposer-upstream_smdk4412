@@ -52,6 +52,14 @@ class GenericCompositionPlanner : public CompositionPlanner {
       const ICompositorDisplay* display,
       const std::vector<const HwcLayer*>& layers, size_t client_start,
       size_t client_size, bool use_cursor_plane);
+  static uint32_t MaxLinePixels(const ICompositorDisplay* display,
+                                const std::vector<const HwcLayer*>& layers,
+                                size_t layers_size, size_t client_start,
+                                size_t client_size);
+  static std::tuple<size_t, size_t> LimitLinePixels(
+      const ICompositorDisplay* display,
+      const std::vector<const HwcLayer*>& layers, size_t client_start,
+      size_t client_size, bool use_cursor_plane);
 };
 
 }  // namespace android::drm_hwcomposer

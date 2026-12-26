@@ -27,10 +27,12 @@
 #include "compositor/FlatteningController.h"
 #include "compositor/ICompositorDisplay.h"
 #include "compositor/LayerData.h"
+#include "compositor/LayerToPlaneJoiningPlan.h"
 #include "drm/CommitStatus.h"
 #include "drm/DrmPlane.h"
 #include "hwc/HwcLayer.h"
 #include "utils/log.h"
+#include "utils/properties.h"
 
 namespace android::drm_hwcomposer {
 
@@ -164,8 +166,12 @@ std::tuple<size_t, size_t> GenericCompositionPlanner::GetClientLayers(
     }
   }
 
-  return GetExtraClientRange(display, layers, client_start, client_size,
-                             use_cursor_plane);
+  std::tie(client_start, client_size) = GetExtraClientRange(display, layers,
+                                                            client_start,
+                                                            client_size,
+                                                            use_cursor_plane);
+  return LimitLinePixels(display, layers, client_start, client_size,
+                         use_cursor_plane);
 }
 
 bool GenericCompositionPlanner::IsClientLayer(const ICompositorDisplay* display,
@@ -281,6 +287,99 @@ std::tuple<size_t, size_t> GenericCompositionPlanner::GetExtraClientRange(
   }
 
   return std::make_tuple(client_start, client_size);
+}
+
+// Pixels fetched on the busiest scanline for the given client range.
+uint32_t GenericCompositionPlanner::MaxLinePixels(
+    const ICompositorDisplay* display,
+    const std::vector<const HwcLayer*>& layers, size_t layers_size,
+    size_t client_start, size_t client_size) {
+  struct Window {
+    int32_t top;
+    int32_t bottom;
+    int32_t width;
+  };
+  const auto [w, h] = display->GetSize();
+  const auto width = static_cast<int32_t>(w);
+  const auto height = static_cast<int32_t>(h);
+  std::vector<Window> windows;
+  Window client{.top = height, .bottom = 0, .width = width};
+
+  for (size_t z = 0; z < layers_size; ++z) {
+    Window win{.top = 0, .bottom = height, .width = width};
+    if (const auto& df = layers[z]->GetLayerData().pi.display_frame.i_rect) {
+      win.top = std::max(df->top, 0);
+      win.bottom = std::min(df->bottom, height);
+      win.width = std::min(df->right, width) - std::max(df->left, 0);
+    }
+    if (win.top >= win.bottom || win.width <= 0) {
+      continue;
+    }
+    if (z >= client_start && z < client_start + client_size) {
+      client.top = std::min(client.top, win.top);
+      client.bottom = std::max(client.bottom, win.bottom);
+    } else {
+      windows.push_back(win);
+    }
+  }
+  if (client.top < client.bottom) {
+    client.top = std::max(client.top - kClientRowPad, 0);
+    client.bottom = std::min(client.bottom + kClientRowPad, height);
+    windows.push_back(client);
+  }
+
+  int32_t busiest = 0;
+  for (const auto& at : windows) {
+    int32_t line = 0;
+    for (const auto& win : windows) {
+      if (win.top <= at.top && at.top < win.bottom) {
+        line += win.width;
+      }
+    }
+    busiest = std::max(busiest, line);
+  }
+  return static_cast<uint32_t>(busiest);
+}
+
+// Grow the client range until no scanline fetches more than the display
+// controller can sustain, at the lowest GPU cost.
+std::tuple<size_t, size_t> GenericCompositionPlanner::LimitLinePixels(
+    const ICompositorDisplay* display,
+    const std::vector<const HwcLayer*>& layers, size_t client_start,
+    size_t client_size, bool use_cursor_plane) {
+  const bool has_video = std::any_of(layers.begin(), layers.end(),
+                                     [](const HwcLayer* layer) {
+                                       return layer->IsConverted();
+                                     });
+  const uint32_t limit = Properties::MaxLineLayers(has_video) *
+                         display->GetSize().first;
+  const size_t layers_size = layers.size() - (use_cursor_plane ? 1 : 0);
+  if (limit == 0 || MaxLinePixels(display, layers, layers_size, client_start,
+                                  client_size) <= limit) {
+    return std::make_tuple(client_start, client_size);
+  }
+
+  const size_t last_start = client_size != 0 ? client_start : layers_size - 1;
+  const size_t min_end = client_start + client_size;
+  size_t best_start = 0;
+  size_t best_size = layers_size;
+  uint32_t best_pixops = UINT32_MAX;
+  for (size_t start = 0; start <= last_start; ++start) {
+    for (size_t end = std::max(min_end, start + 1); end <= layers_size; ++end) {
+      if (MaxLinePixels(display, layers, layers_size, start, end - start) >
+          limit) {
+        continue;
+      }
+      const uint32_t pixops = CalcPixOps(layers, start, end - start);
+      if (pixops < best_pixops) {
+        best_pixops = pixops;
+        best_start = start;
+        best_size = end - start;
+      }
+      break;
+    }
+  }
+  return std::make_tuple(best_start, best_size);
 }
 
 }  // namespace android::drm_hwcomposer
