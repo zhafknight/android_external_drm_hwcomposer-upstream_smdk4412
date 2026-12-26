@@ -164,6 +164,12 @@ auto Properties::ScaleWithGpu() -> bool {
   return (property_get_bool("vendor.hwc.drm.scale_with_gpu", 0) != 0);
 }
 
+auto Properties::MaxPlanes() -> size_t {
+  static const auto kMaxPlanes = static_cast<size_t>(
+      property_get_int32("ro.vendor.hwc.drm.max_planes", 0));
+  return kMaxPlanes;
+}
+
 auto Properties::EnableVirtualDisplay() -> bool {
   return (property_get_bool("vendor.hwc.drm.enable_virtual_display", 0) != 0);
 }

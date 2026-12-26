@@ -33,6 +33,7 @@ class Properties {
   static auto BacklightName(const std::string &connector) -> std::string;
   static auto UseOverlayPlanes() -> bool;
   static auto ScaleWithGpu() -> bool;
+  static auto MaxPlanes() -> size_t;
   static auto EnableVirtualDisplay() -> bool;
   static auto EnableExternalDisplays() -> bool;
   static auto EnableHdcpOnHotplug() -> bool;

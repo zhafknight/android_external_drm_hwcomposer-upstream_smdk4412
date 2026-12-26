@@ -150,10 +150,13 @@ auto DrmDisplayPipeline::GetUsablePlanes() const -> UsablePlanes {
 
   planes.emplace_back(primary_plane);
 
+  const size_t max_planes = Properties::MaxPlanes();
+
   for (const auto &plane : device->GetPlanes()) {
     if (plane->IsCrtcSupported(*crtc->Get())) {
       if (Properties::UseOverlayPlanes() &&
-          plane->GetType() == DRM_PLANE_TYPE_OVERLAY) {
+          plane->GetType() == DRM_PLANE_TYPE_OVERLAY &&
+          (max_planes == 0 || planes.size() < max_planes)) {
         auto op = plane->BindPipeline(this, true);
         if (op) {
           planes.emplace_back(op);
