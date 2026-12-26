@@ -109,8 +109,32 @@ void UpdateClientTargetIfNeeded(const HwcLayer &client_layer,
                                 LayerToPlaneJoiningPlan *composition_plan) {
   if (!composition_plan)
     return;
-  if (const auto client_z = composition_plan->client_z_order)
-    composition_plan->plan[*client_z].layer = client_layer.GetLayerData();
+  const auto client_z = composition_plan->client_z_order;
+  if (!client_z)
+    return;
+  auto &layer = composition_plan->plan[*client_z].layer;
+  layer = client_layer.GetLayerData();
+
+  // Scan out only the rows that hold client layers: the rest of the client
+  // target is transparent, and on bandwidth-limited controllers a full-screen
+  // window costs a whole extra line fetch on every scanline.
+  const auto &rows = composition_plan->client_rows;
+  if (!rows || !layer.bi)
+    return;
+  const auto width = static_cast<int32_t>(layer.bi->width);
+  const auto height = static_cast<int32_t>(layer.bi->height);
+  const int32_t top = std::max(rows->first, 0);
+  const int32_t bottom = std::min(rows->second, height);
+  if (top >= bottom || (top == 0 && bottom == height))
+    return;
+  if (layer.pi.display_frame.i_rect &&
+      (layer.pi.display_frame.i_rect->Width() != width ||
+       layer.pi.display_frame.i_rect->Height() != height))
+    return;
+  layer.pi.display_frame.i_rect = IRect{0, top, width, bottom};
+  layer.pi.source_crop.f_rect = FRect{0.F, static_cast<float>(top),
+                                      static_cast<float>(width),
+                                      static_cast<float>(bottom)};
 }
 
 }  // namespace
@@ -1445,6 +1469,8 @@ std::unique_ptr<LayerToPlaneJoiningPlan>
 HwcDisplay::CreateLayerToPlaneJoiningPlan(
     const CompositionPlanner::CompositionTypeMap &composition_types) const {
   std::optional<uint32_t> client_z_order;
+  std::optional<std::pair<int32_t, int32_t>> client_rows;
+  bool client_full = false;
   std::map<uint32_t, const HwcLayer *> z_map;
   std::optional<LayerData> cursor_layer = std::nullopt;
   for (const auto &[_, layer] : layers_) {
@@ -1468,6 +1494,16 @@ HwcDisplay::CreateLayerToPlaneJoiningPlan(
         // Place it at the z_order of the lowest client layer
         client_z_order = std::min(client_z_order.value_or(UINT32_MAX),
                                   layer.GetZOrder());
+        if (const auto &df = layer.GetLayerData().pi.display_frame.i_rect) {
+          const int32_t top = df->top - kClientRowPad;
+          const int32_t bottom = df->bottom + kClientRowPad;
+          client_rows = client_rows
+                            ? std::make_pair(std::min(client_rows->first, top),
+                                             std::max(client_rows->second, bottom))
+                            : std::make_pair(top, bottom);
+        } else {
+          client_full = true;
+        }
         break;
       case CompositionType::kDeviceOccluded:
         // Occluded layers are neither client nor device composited. Since they
@@ -1513,6 +1549,8 @@ HwcDisplay::CreateLayerToPlaneJoiningPlan(
                                     std::move(cursor_layer));
   if (composition) {
     composition->client_z_order = client_z_order;
+    if (!client_full)
+      composition->client_rows = client_rows;
   }
   return composition;
 }

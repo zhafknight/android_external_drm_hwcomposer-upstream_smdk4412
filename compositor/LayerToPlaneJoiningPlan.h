@@ -30,6 +30,9 @@ struct DrmDisplayPipeline;
 template <typename T>
 class BindingOwner;
 
+// Rows kept around client layers for shadows SurfaceFlinger draws outside them.
+inline constexpr int32_t kClientRowPad = 64;
+
 struct LayerToPlaneJoiningPlan {
   struct LayerToPlaneJoining {
     LayerData layer;
@@ -47,6 +50,8 @@ struct LayerToPlaneJoiningPlan {
 
   std::vector<LayerToPlaneJoining> plan;
   std::optional<int> client_z_order;
+  /* Rows [first, second) of the client target holding client-composited layers */
+  std::optional<std::pair<int32_t, int32_t>> client_rows;
 
   static auto CreateLayerToPlaneJoiningPlan(
       const DrmDisplayPipeline &pipe, std::vector<LayerData> composition,
