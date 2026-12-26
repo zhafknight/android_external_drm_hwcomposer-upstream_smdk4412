@@ -276,6 +276,7 @@ class HwcDisplay : public ICompositorDisplay {
   bool CtmByGpu() const override;
 
   bool ForcedScalingWithGpu() const override;
+  bool HasPlaneForLayer(const HwcLayer &layer) const override;
 
   bool UseColorPipeline() const override {
     return use_color_pipeline_;

@@ -170,6 +170,12 @@ auto Properties::MaxPlanes() -> size_t {
   return kMaxPlanes;
 }
 
+auto Properties::MinLayerWidth() -> int32_t {
+  static const auto kMinLayerWidth =
+      property_get_int32("ro.vendor.hwc.drm.min_layer_width", 0);
+  return kMinLayerWidth;
+}
+
 auto Properties::EnableVirtualDisplay() -> bool {
   return (property_get_bool("vendor.hwc.drm.enable_virtual_display", 0) != 0);
 }

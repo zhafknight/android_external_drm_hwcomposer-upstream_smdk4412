@@ -59,6 +59,11 @@ class ICompositorDisplay {
 
   virtual bool CtmByGpu() const = 0;
   virtual bool ForcedScalingWithGpu() const = 0;
+  // Whether any overlay plane can show the layer's format, blending and
+  // transform.
+  virtual bool HasPlaneForLayer(const HwcLayer & /*layer*/) const {
+    return true;
+  }
   virtual bool UseColorPipeline() const = 0;
 
   // Returns the currently configured display resolution as {width, height}.

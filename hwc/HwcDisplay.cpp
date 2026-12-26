@@ -1629,6 +1629,22 @@ bool HwcDisplay::ForcedScalingWithGpu() const {
   return hwc_->GetResMan().ForcedScalingWithGpu();
 }
 
+bool HwcDisplay::HasPlaneForLayer(const HwcLayer &layer) const {
+  const auto &frame = layer.GetLayerData().pi.display_frame.i_rect;
+  if (frame) {
+    const auto width = static_cast<int32_t>(GetSize().first);
+    if (std::min(frame->right, width) - std::max(frame->left, 0) <
+        Properties::MinLayerWidth()) {
+      return false;
+    }
+  }
+
+  const auto planes = pipeline_->GetUsablePlanes().first;
+  return std::any_of(planes.begin(), planes.end(), [&layer](const auto &plane) {
+    return plane->Get()->IsValidForLayer(&layer.GetLayerData());
+  });
+}
+
 bool HwcDisplay::IsWritebackSupported() const {
   return !IsInHeadlessMode() && !is_virtual_ &&
          pipeline_->FindWritebackConnectorForPipeline() != nullptr;
