@@ -15,4 +15,5 @@ src_common += files(
     'ResourceManager.cpp',
     'UEventListener.cpp',
     'VSyncWorker.cpp',
+    'VideoConverter.cpp',
 )

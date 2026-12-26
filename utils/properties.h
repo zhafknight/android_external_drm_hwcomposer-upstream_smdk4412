@@ -36,6 +36,7 @@ class Properties {
   static auto MaxPlanes() -> size_t;
   static auto MinLayerWidth() -> int32_t;
   static auto MaxLineLayers(bool video_active) -> uint32_t;
+  static auto VideoConverterDevice() -> std::string;
   static auto EnableVirtualDisplay() -> bool;
   static auto EnableExternalDisplays() -> bool;
   static auto EnableHdcpOnHotplug() -> bool;

@@ -59,6 +59,7 @@ class DisplayHotplugConnectModeDetectedAtomReporter;
 class DrmHwc;
 class FlatteningController;
 class HdcpController;
+class VideoConverter;
 class VSyncWorker;
 
 struct AtomicCommitArgs;
@@ -362,6 +363,15 @@ class HwcDisplay : public ICompositorDisplay {
   std::unique_ptr<LayerToPlaneJoiningPlan> CreateLayerToPlaneJoiningPlan(
       const CompositionPlanner::CompositionTypeMap &composition_types) const;
 
+  // Redirect the lowest video layer no plane can show to the video converter.
+  void PrepareVideoLayer();
+  // Convert the frame if the video layer was given a plane. Returns false if
+  // the converter failed and the layers have to be validated again.
+  bool ConvertVideoLayer();
+  // True while other layers animate; the GPU then draws them and the video.
+  bool IsUiAnimating();
+  void ReleaseVideoConverter();
+
   CommitStatus CommitStagedComposition(SharedFd &out_present_fence);
 
   // Update HwcDisplay state tracking to reflect what was committed in |a_args|.
@@ -478,6 +488,14 @@ class HwcDisplay : public ICompositorDisplay {
   PresentedCompositionCache last_presented_composition_;
 
   std::vector<uint8_t> edid_override;
+
+  std::unique_ptr<VideoConverter> video_converter_;
+  HwcLayer *video_layer_ = nullptr;
+  uint32_t video_idle_frames_ = 0;
+  bool video_converter_failed_ = false;
+  uint64_t ui_signature_ = 0;
+  int64_t ui_changed_ns_ = 0;
+  uint32_t ui_changes_ = 0;
 };
 
 }  // namespace android::drm_hwcomposer

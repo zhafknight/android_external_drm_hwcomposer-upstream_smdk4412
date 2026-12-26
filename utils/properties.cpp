@@ -197,6 +197,12 @@ auto Properties::MaxLineLayers(bool video_active) -> uint32_t {
       std::max(property_get_int32("vendor.hwc.drm.max_line_layers", 0), 0));
 }
 
+auto Properties::VideoConverterDevice() -> std::string {
+  char buf[PROPERTY_VALUE_MAX] = {};
+  property_get("vendor.hwc.drm.video_converter", buf, "");
+  return buf;
+}
+
 auto Properties::EnableVirtualDisplay() -> bool {
   return (property_get_bool("vendor.hwc.drm.enable_virtual_display", 0) != 0);
 }

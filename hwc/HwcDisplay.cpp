@@ -66,6 +66,7 @@
 #include "drm/DrmHwc.h"
 #include "drm/DrmPlane.h"
 #include "drm/VSyncWorker.h"
+#include "drm/VideoConverter.h"
 #include "hwc/HwcDisplayConfigs.h"
 #include "hwc/HwcLayer.h"
 #include "stats/DisplayConfigurationResultReporter.h"
@@ -409,9 +410,15 @@ auto HwcDisplay::ValidateStagedComposition() -> ValidateResult {
     }
   }
 
+  PrepareVideoLayer();
   auto [composition,
         short_circuited] = pipeline_->planner->ValidateDisplay(this);
   validated_composition_.emplace(std::move(composition));
+  if (!ConvertVideoLayer()) {
+    auto result = pipeline_->planner->ValidateDisplay(this);
+    validated_composition_.emplace(std::move(result.composition));
+    short_circuited = result.short_circuited;
+  }
   if (!short_circuited) {
     last_presented_composition_.SetRequestedContext(
         ValidationRequestContext(*this, GetOrderLayersByZPos()));
@@ -530,6 +537,7 @@ auto HwcDisplay::PresentStagedComposition(
       }
     }
   } else {
+    PrepareVideoLayer();
     attributes.validation_result = ValidationResult::kSkip;
     validated_composition_ = CompositionPlanner::ValidatedComposition{};
     for (const auto &[id, layer] : layers_) {
@@ -566,6 +574,14 @@ auto HwcDisplay::PresentStagedComposition(
     ++stats.used_plane_count;
   }
 
+  const bool video_on_plane = video_layer_ != nullptr &&
+                              video_layer_->GetValidatedType() ==
+                                  CompositionType::kDevice;
+  if (video_on_plane &&
+      (!video_converter_->Start() || !video_converter_->Wait())) {
+    video_converter_failed_ = true;
+  }
+
   const auto commit_status = CommitStagedComposition(out_present_fence);
   if (!commit_status.success) {
     attributes.present_failed = true;
@@ -573,6 +589,10 @@ auto HwcDisplay::PresentStagedComposition(
     ++stats.failed_kms_present;
     comp_stats_[attributes] += stats;
     return false;
+  }
+
+  if (video_on_plane) {
+    video_converter_->OnPresented();
   }
 
   attributes.present_failed = false;
@@ -727,6 +747,10 @@ HwcDisplay::Error HwcDisplay::SetPowerMode(PowerMode mode) {
     return HwcDisplay::Error::kNone;
   }
   bool enabled = mode != PowerMode::kOff;
+  if (!enabled) {
+    ReleaseVideoConverter();
+    video_converter_failed_ = false;
+  }
 
   // If the request is to enable the display, the CRTC is not active, and an
   // active config is set, try to reconfigure the pipeline with SetConfig.
@@ -799,6 +823,7 @@ void HwcDisplay::Deinit() {
     ExecuteAtomicCommit(a_args);
 
     validated_composition_.reset();
+    ReleaseVideoConverter();
     flatcon_.reset();
     hdcpcon_.reset();
     backlight_controller_.reset();
@@ -1075,7 +1100,136 @@ auto HwcDisplay::CreateLayer(ILayerId new_layer_id) -> bool {
   return true;
 }
 
+void HwcDisplay::PrepareVideoLayer() {
+  constexpr uint32_t kMaxIdleFrames = 120;
+
+  if (video_layer_ != nullptr) {
+    video_layer_->SetScanoutData(std::nullopt);
+    video_layer_ = nullptr;
+  }
+  const auto device = Properties::VideoConverterDevice();
+  if (device.empty()) {
+    ReleaseVideoConverter();
+    video_converter_failed_ = false;
+    return;
+  }
+  if (video_converter_failed_) {
+    ReleaseVideoConverter();
+    return;
+  }
+
+  const auto size = GetSize();
+  for (auto &[_, layer] : layers_) {
+    if (layer.GetSfType() != CompositionType::kDevice ||
+        !VideoConverter::IsSupported(layer.GetLayerData(), size) ||
+        HasPlaneForLayer(layer)) {
+      continue;
+    }
+    if (video_layer_ == nullptr ||
+        layer.GetZOrder() < video_layer_->GetZOrder()) {
+      video_layer_ = &layer;
+    }
+  }
+  if (video_layer_ == nullptr) {
+    if (video_converter_ && ++video_idle_frames_ > kMaxIdleFrames) {
+      ReleaseVideoConverter();
+    }
+    return;
+  }
+
+  video_idle_frames_ = 0;
+  if (IsUiAnimating()) {
+    video_layer_ = nullptr;
+    return;
+  }
+  if (!video_converter_) {
+    video_converter_ = VideoConverter::Create(*GetPipe().device, device, size);
+    if (!video_converter_) {
+      video_converter_failed_ = true;
+      video_layer_ = nullptr;
+      return;
+    }
+  }
+  video_layer_->SetScanoutData(
+      video_converter_->Prepare(video_layer_->GetLayerData(),
+                                video_layer_->GetBufferSerial()));
+  if (!video_layer_->IsConverted()) {
+    video_layer_ = nullptr;
+  }
+}
+
+bool HwcDisplay::IsUiAnimating() {
+  constexpr int64_t kMaxGapNs = 200'000'000;
+  constexpr int64_t kHoldNs = 500'000'000;
+  constexpr uint32_t kMinChanges = 3;
+
+  uint64_t signature = layers_.size();
+  const auto mix = [&signature](uint64_t value) {
+    signature = (signature ^ value) * 0x100000001b3ULL;
+  };
+  for (const auto &[id, layer] : layers_) {
+    if (&layer == video_layer_) {
+      continue;
+    }
+    mix(static_cast<uint64_t>(id));
+    mix(layer.GetBufferSerial());
+    const auto &rect = layer.GetLayerData().pi.display_frame.i_rect;
+    if (rect) {
+      mix(static_cast<uint32_t>(rect->left));
+      mix(static_cast<uint32_t>(rect->top));
+      mix(static_cast<uint32_t>(rect->right));
+      mix(static_cast<uint32_t>(rect->bottom));
+    }
+  }
+
+  const int64_t now = ResourceManager::GetTimeMonotonicNs();
+  const int64_t elapsed = now - ui_changed_ns_;
+  if (signature != ui_signature_) {
+    ui_signature_ = signature;
+    ui_changed_ns_ = now;
+    if (elapsed < kMaxGapNs) {
+      ++ui_changes_;
+    } else if (elapsed >= kHoldNs) {
+      ui_changes_ = 1;
+    }
+  } else if (elapsed >= kHoldNs) {
+    ui_changes_ = 0;
+  }
+  return ui_changes_ >= kMinChanges;
+}
+
+bool HwcDisplay::ConvertVideoLayer() {
+  if (video_layer_ == nullptr) {
+    return true;
+  }
+  const auto &types = validated_composition_->composition_types;
+  const auto it = types.find(video_layer_);
+  if (it == types.end() || it->second != CompositionType::kDevice ||
+      video_converter_->Start()) {
+    return true;
+  }
+  if (!video_converter_->IsRefused()) {
+    ALOGE("Video converter failed, using the GPU until the next screen off");
+    video_converter_failed_ = true;
+  }
+  video_layer_->SetScanoutData(std::nullopt);
+  video_layer_ = nullptr;
+  return false;
+}
+
+void HwcDisplay::ReleaseVideoConverter() {
+  if (video_layer_ != nullptr) {
+    video_layer_->SetScanoutData(std::nullopt);
+    video_layer_ = nullptr;
+  }
+  video_converter_.reset();
+  video_idle_frames_ = 0;
+}
+
 auto HwcDisplay::DestroyLayer(ILayerId layer_id) -> bool {
+  if (video_layer_ != nullptr && get_layer(layer_id) == video_layer_) {
+    ReleaseVideoConverter();
+  }
   auto count = layers_.erase(layer_id);
   return count != 0;
 }

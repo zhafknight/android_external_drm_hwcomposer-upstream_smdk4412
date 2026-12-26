@@ -108,6 +108,7 @@ filegroup {
         "drm/ResourceManager.cpp",
         "drm/UEventListener.cpp",
         "drm/VSyncWorker.cpp",
+        "drm/VideoConverter.cpp",
 
         "backend/Backend.cpp",
         "backend/BackendManager.cpp",

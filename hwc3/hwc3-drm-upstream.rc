@@ -2,7 +2,7 @@ service vendor.hwcomposer-3.drm_upstream /vendor/bin/hw/android.hardware.compose
     class hal animation
     interface aidl android.hardware.graphics.composer3.IComposer/default
     user system
-    group graphics drmrpc
+    group graphics drmrpc camera
     capabilities SYS_NICE
     onrestart restart surfaceflinger
     task_profiles ServiceCapacityLow

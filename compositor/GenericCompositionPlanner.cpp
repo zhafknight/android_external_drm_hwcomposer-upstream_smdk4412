@@ -38,6 +38,9 @@ namespace android::drm_hwcomposer {
 
 namespace {
 
+// Sampling YUV and converting its colors costs the GPU far more than a blend.
+constexpr uint32_t kVideoPixOpCost = 4;
+
 const HwcLayer* GetCursorLayer(const std::vector<const HwcLayer*>& layers) {
   auto it = std::find_if(layers.begin(), layers.end(),
                          [&](auto* layer) -> bool {
@@ -196,7 +199,8 @@ uint32_t GenericCompositionPlanner::CalcPixOps(
            "CalcPixOps provided range outside of layers");
   for (size_t z_order = first_z;
        z_order < std::min(first_z + size, layers.size()); ++z_order) {
-    pixops += layers[z_order]->GetPixOps();
+    pixops += layers[z_order]->GetPixOps() *
+              (layers[z_order]->IsConverted() ? kVideoPixOpCost : 1);
   }
   return pixops;
 }
