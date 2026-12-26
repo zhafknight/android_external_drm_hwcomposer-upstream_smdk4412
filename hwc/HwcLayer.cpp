@@ -16,6 +16,7 @@
 
 #include "HwcLayer.h"
 
+#include <atomic>
 #include <cstdint>
 
 #include "bufferinfo/BufferInfo.h"
@@ -35,6 +36,8 @@ void HwcLayer::SetLayerProperties(const LayerProperties& layer_properties) {
   if (layer_properties.buffer) {
     if (layer_data_.fb != layer_properties.buffer->fb) {
       layer_data_.frame_time_history.AddFrameTime();
+      static std::atomic<uint64_t> next_serial{0};
+      buffer_serial_ = ++next_serial;
     }
 
     has_buffer_set_ = true;

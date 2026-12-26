@@ -97,7 +97,26 @@ class HwcLayer {
   }
 
   const LayerData &GetLayerData() const {
+    return scanout_data_ ? *scanout_data_ : layer_data_;
+  }
+
+  // The layer as set by the client, even if converted for scanout.
+  const LayerData &GetSourceLayerData() const {
     return layer_data_;
+  }
+
+  // Replaces what GetLayerData() returns until reset.
+  void SetScanoutData(std::optional<LayerData> data) {
+    scanout_data_ = std::move(data);
+  }
+
+  bool IsConverted() const {
+    return scanout_data_.has_value();
+  }
+
+  // Changes whenever a different buffer is set; unique across layers.
+  uint64_t GetBufferSerial() const {
+    return buffer_serial_;
   }
 
   void SetLayerProperties(const LayerProperties &layer_properties);
@@ -126,6 +145,8 @@ class HwcLayer {
 
   uint32_t z_order_ = 0;
   LayerData layer_data_;
+  std::optional<LayerData> scanout_data_;
+  uint64_t buffer_serial_ = 0;
 
   /* The following buffer data can have 2 sources:
    * 1 - Mapper@4 metadata API
